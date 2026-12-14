@@ -279,7 +279,7 @@ html { scroll-behavior: smooth; }
 .field { display: flex; min-width: 0; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .field-label { color: var(--text-2); font-size: 13px; font-weight: 500; }
 .field-hint { display: block; color: var(--text-3); font-size: 12px; line-height: 1.6; }
-.field input:not([type="radio"]), .field textarea, select {
+.field input:not([type="radio"]), .field textarea, .quality input, .quality textarea, fieldset > textarea, select {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
@@ -714,3 +714,14 @@ kbd { padding: 1px 6px; border-radius: 5px; background: var(--fill); font-family
   .how .steps li { min-height: 0; padding: 28px; }
   .before-after .result { animation-range: entry 0% entry 60%; }
 }
+
+.quality { border-top: 1px solid var(--line); padding-block: 12px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.quality summary { cursor: pointer; font-weight: 600; }
+.quality > div, .quality label, .suggestions article { display: grid; gap: 10px; min-width: 0; margin-top: 10px; }
+.quality > div { grid-template-columns: minmax(0, 1fr); }
+.quality .outline-button, .quality .primary-button { white-space: normal; height: auto; min-height: 36px; padding: 8px; }
+.quality bdi, .suggestions del { color: var(--text-2); font-weight: 400; }
+.quality .rates { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+.quality input, .quality textarea, .quality select { min-width: 0; width: 100%; }
+.suggestions { max-height: 42vh; overflow-y: auto; }
+.suggestions article { border-top: 1px solid var(--line); padding-block: 12px; }
