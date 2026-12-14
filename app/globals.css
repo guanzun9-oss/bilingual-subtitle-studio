@@ -725,3 +725,53 @@ kbd { padding: 1px 6px; border-radius: 5px; background: var(--fill); font-family
 .quality input, .quality textarea, .quality select { min-width: 0; width: 100%; }
 .suggestions { max-height: 42vh; overflow-y: auto; }
 .suggestions article { border-top: 1px solid var(--line); padding-block: 12px; }
+
+/* Local playback and cue timing */
+.sync-panel { margin: 0 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-raised); font-size: 13px; }
+.sync-panel > summary { display: flex; align-items: center; gap: 8px; padding: 12px 14px; color: var(--link); font-weight: 600; }
+.sync-panel > summary span { margin-inline-start: auto; color: var(--text-2); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.sync-panel > summary::after { content: "›"; font-size: 16px; line-height: 1; }
+.sync-header, .sync-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 0 14px 12px; }
+.sync-header bdi { flex: 1; min-width: 54px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.sync-header .outline-button, .timing-editor .primary-button { padding: 8px 14px; min-height: 34px; font-size: 13px; }
+.sync-panel > .field-hint, .sync-panel > .status-message { padding: 0 14px 12px; }
+.sync-stage { position: relative; background: #090b10; }
+.sync-stage video { width: 100%; height: clamp(220px, 33vh, 430px); display: block; object-fit: contain; }
+.sync-stage .screen-subtitles { pointer-events: none; bottom: 64px; inset-inline: 4%; gap: 2px; }
+.sync-stage .screen-subtitles p { font-size: clamp(12px, 1.15vw, 17px); line-height: 1.28; overflow-wrap: anywhere; }
+.sync-stage .screen-english { opacity: .9; }
+.sync-nav { padding: 10px 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.sync-nav output { margin-inline-start: auto; font-family: var(--mono); }
+.sync-nav .checkbox-field { margin: 0; }
+.timing-editor { border-top: 1px solid var(--line); padding: 12px 14px; }
+.timing-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.timing-field { min-width: 0; }
+.timing-field .field { margin: 0; gap: 4px; color: var(--text-2); }
+.timing-field .field input { font: 15px var(--mono); padding: 8px 10px; border-radius: 9px; }
+.timing-steps { display: flex; gap: 4px; margin: 5px 0; }
+.timing-steps button { flex: 1; font-size: 12px; background: var(--fill); min-height: 30px; border-radius: 7px; }
+.timing-steps button:hover { color: var(--link); background: var(--accent-soft); }
+.sync-panel:not(:has(video)), .sync-panel:has(.sync-stage[hidden]) { .mark-time { display: none; } }
+.timing-editor .apply-time { margin-top: 8px; margin-inline-end: 8px; }
+.bench-body:has(.sync-panel[open]) { scroll-padding-top: 0; }
+.bench-body:has(.sync-panel[open]) .instrument { position: static; }
+.bench:has(.sync-panel[open]) { max-height: none; }
+.bench-body:has(.sync-panel[open]) .cue-list { max-height: 48vh; overflow-y: auto; }
+@media (max-width: 560px) {
+  .sync-panel { margin-inline: -8px; }
+  .sync-panel > summary { flex-wrap: wrap; }
+  .sync-nav { justify-content: center; gap: 6px; }
+  .sync-nav output { margin-inline-start: 0; }
+  .timing-fields { gap: 8px; }
+  .timing-steps button { font-size: 11px; min-height: 36px; }
+}
+
+@media (max-width: 860px) {
+  /* Free up the bottom of the player while editing. Keep Pause reachable
+     during an active translation. */
+  .studio.has-file:has(.sync-panel[open]) .dock:not(.translating) { position: static; }
+  .studio.has-file:has(.sync-panel[open]) .dock:not(.translating) .status-message { overflow-wrap: anywhere; }
+  .sync-stage video { height: clamp(205px, 27vh, 315px); }
+  .timing-field .field input { font-size: 16px; }
+  .sync-panel button { scroll-margin-block: 65px 125px; }
+}

@@ -12,6 +12,8 @@ import {
   wrapSubtitle,
 } from "@/lib/srt-core.mjs";
 import { analysisGroups, estimatePrice, estimateTokens, selectCues } from "@/lib/quality.mjs";
+import VideoTiming, { type PlayerHandle } from "./video-timing";
+import { applyTimings, timingKey } from "@/lib/cue-timing.mjs";
 import LogoMark from "./logo-mark";
 import { DEMO_TRANSLATIONS, SAMPLE_SRT } from "@/lib/demo.mjs";
 import { parseGlossary } from "@/lib/glossary.mjs";
@@ -162,7 +164,9 @@ type SubtitleRowProps = {
 // and push the bench header out of view. On phones the list flows with the page.
 function revealRow(row: HTMLElement, block: "center" | "nearest", frames = 3) {
   if (!row.isConnected) return;
-  const list = row.closest<HTMLElement>(".bench-body");
+  const inner = row.closest<HTMLElement>(".cue-list");
+  const list = inner && inner.scrollHeight > inner.clientHeight
+    ? inner : row.closest<HTMLElement>(".bench-body");
   if (!list || list.scrollHeight <= list.clientHeight) {
     // Not followed: the page scrolls smoothly and calling again would cut it short.
     row.scrollIntoView({ block });
@@ -458,7 +462,25 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
     },
     [sourceCues, sourceMaxChars, mode, profile, sourceLanguage, messages, t.splitFailed],
   );
-  const tidy = prepared.cues;
+  const playerRef = useRef<PlayerHandle>(null);
+  const [fileNumber, setFileNumber] = useState(0);
+  const offsetMs = Math.round(timeOffsetSeconds * 1000);
+  // Keep separate undo histories for layouts that produce different boundaries.
+  const layout = useMemo(() => fingerprint(JSON.stringify(prepared.cues.map(timingKey))), [prepared.cues]);
+  type Edit = { key: string; timing: { startMs: number; endMs: number }; index: number } | null;
+  const [timings, setTimings] = useState<Record<string, Edit[]>>({});
+  const history = timings[layout];
+  const tidy = useMemo(() => {
+    const activeEdits = new Map();
+    for (const edit of history ?? []) {
+      if (edit) activeEdits.set(edit.key, edit.timing);
+      else activeEdits.clear();
+    }
+    return applyTimings(prepared.cues, activeEdits) as Cue[];
+  }, [prepared.cues, history]);
+  const trackCues = useMemo(() => offsetMs ? tidy.map(cue => ({
+    ...cue, startMs: Math.max(0, cue.startMs + offsetMs), endMs: Math.max(0, cue.endMs + offsetMs),
+  })) : tidy, [tidy, offsetMs]);
   const translations = useMemo(
     () => Object.fromEntries(
       tidy.flatMap((cue) => translationsByKey[cue.key] ? [[cue.id, translationsByKey[cue.key]]] : []),
@@ -506,6 +528,13 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
     window.addEventListener("hashchange", openDemo);
     return () => window.removeEventListener("hashchange", openDemo);
   }, []);
+
+  useEffect(() => {
+    const panel = benchBodyRef.current?.querySelector(".sync-panel[open]");
+    const rowInPanel = panel && document.getElementById(`cue-row-${activePreviewIndex}`);
+    const list = rowInPanel?.parentElement;
+    if (rowInPanel && list && list.scrollHeight > list.clientHeight) revealRow(rowInPanel, "nearest", 1);
+  }, [activePreviewIndex]);
 
   useEffect(() => {
     const index = pendingScroll.current;
@@ -614,6 +643,9 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
       setTargetLanguage(target);
       setDetectedLanguage(persist && !saved && guessed === source ? guessed : "");
       clearQuality();
+      setFileNumber(n => n + 1);
+      setTimings({});
+      setTimeOffsetSeconds(0);
       setSourceCues(cues);
       setPreviewIndex(0);
       setAllTranslations(restored);
@@ -927,13 +959,30 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
     setPreviewIndex(Number(target.dataset.cueIndex));
   }, []);
 
+  const selectCue = useCallback((index: number) => {
+    setPreviewIndex(index);
+    if (tidy[index]) playerRef.current?.seek(tidy[index].startMs + offsetMs);
+  }, [tidy, offsetMs]);
+
   const selectFromTrack = useCallback((index: number) => {
+    if (benchBodyRef.current?.querySelector(".sync-panel[open]")) {
+      selectCue(index);
+      return;
+    }
     const row = document.getElementById(`cue-row-${index}`);
     if (row) revealRow(row, "center");
     else pendingScroll.current = index;
-    setPreviewIndex(index);
+    selectCue(index);
     setFilter((current) => (current === "all" ? current : "all"));
-  }, []);
+  }, [selectCue]);
+
+  function renderSubtitles(index: number) {
+    const cue = tidy[index];
+    return <div className={`screen-subtitles ${order}`}>
+      {translations[cue.id]?.trim() && <p className="screen-chinese" lang={targetLanguage} dir={dirOf(targetLanguage)}>{wrapSubtitle(translations[cue.id], profile.targetLineChars, targetLanguage)}</p>}
+      <p className="screen-english" lang={sourceLanguage} dir={dirOf(sourceLanguage)}>{cue.text}</p>
+    </div>;
+  }
 
   function download(content: Content) {
     if (!tidy.length) return;
@@ -949,7 +998,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
         ...profile,
         order,
         content,
-        timeOffsetMs: timeOffsetSeconds * 1000,
+        timeOffsetMs: offsetMs,
       });
     } catch (error) {
       if (status !== "translating") setStatus("error");
@@ -1124,6 +1173,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
                       <input id="time-offset" type="number" step="0.001" min="-36000" max="36000" value={timeOffsetSeconds} onChange={(event) => setTimeOffsetSeconds(Number(event.target.value) || 0)} />
                     </label>
                     <span className="field-hint">{t.offsetHint}</span>
+                    {tidy.some(cue => cue.startMs + offsetMs < 0) && <p role="alert" className="status-message error">{messages.errors["negative-time"]}</p>}
                   </div>
                 </details>
               </fieldset>
@@ -1324,23 +1374,42 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
           {previewCue ? (
             <div className="bench-body" ref={benchBodyRef}>
               <div className="instrument">
-                <SignalTrack cues={tidy} stateCodes={stateCodes} activeIndex={activePreviewIndex} label={t.track} onSelect={selectFromTrack} />
+                <SignalTrack cues={trackCues} stateCodes={stateCodes} activeIndex={activePreviewIndex} label={t.track} onSelect={selectFromTrack} />
                 <div className="legend" aria-hidden="true">
                   <span className="done">{t.legendDone}</span><span className="pending">{t.legendPending}</span><span className="warn">{t.legendWarn}</span>
                   <span className="shortcut"><kbd>⌘/Ctrl</kbd>+<kbd>↑↓</kbd> {t.shortcut}</span>
                 </div>
+                <VideoTiming key={fileNumber} ref={playerRef} t={t} cues={tidy} index={activePreviewIndex}
+                  offset={offsetMs} busy={editing} changed={Boolean(history?.length)}
+                  canReset={tidy !== prepared.cues}
+                  onChange={timing => {
+                    const edit = {key: timingKey(prepared.cues[activePreviewIndex]), timing, index: activePreviewIndex};
+                    setTimings(all => ({...all, [layout]: [...(all[layout] ?? []), edit]}));
+                  }}
+                  onUndo={() => {
+                    const previous = history[history.length - 1];
+                    setTimings(all => ({...all, [layout]: history.slice(0, -1)}));
+                    const index = previous?.index ?? activePreviewIndex;
+                    setPreviewIndex(index);
+                    const remaining = history.slice(0, -1);
+                    const key = timingKey(prepared.cues[index]);
+                    const prior = remaining.slice(remaining.lastIndexOf(null) + 1).reverse().find(edit => edit?.key === key);
+                    playerRef.current?.seek((prior?.timing ?? prepared.cues[index]).startMs + offsetMs);
+                  }}
+                  onReset={() => {
+                    setTimings(all => ({...all, [layout]: [...history, null]}));
+                    playerRef.current?.seek(prepared.cues[activePreviewIndex].startMs + offsetMs);
+                  }}
+                  onSelect={selectCue} onFollow={setPreviewIndex} subtitles={renderSubtitles} />
                 <details className="monitor">
-                  <summary>{t.monitor}<span>{format(t.monitorPosition, { index: activePreviewIndex + 1, time: formatTimestamp(previewCue.startMs + timeOffsetSeconds * 1000) })}</span></summary>
+                  <summary>{t.monitor}<span>{format(t.monitorPosition, { index: activePreviewIndex + 1, time: formatTimestamp(previewCue.startMs + offsetMs) })}</span></summary>
                   <div className={`preview-screen ${frame}`}>
-                    <div className={`screen-subtitles ${order}`}>
-                      {translations[previewCue.id]?.trim() && <p className="screen-chinese" lang={targetLanguage} dir={dirOf(targetLanguage)}>{wrapSubtitle(translations[previewCue.id], profile.targetLineChars, targetLanguage)}</p>}
-                      <p className="screen-english" lang={sourceLanguage} dir={dirOf(sourceLanguage)}>{previewCue.text}</p>
-                    </div>
+                    {renderSubtitles(activePreviewIndex)}
                   </div>
                   <div className="preview-navigation">
-                    <button className="ghost-button" type="button" disabled={activePreviewIndex === 0} onClick={() => setPreviewIndex(activePreviewIndex - 1)}>{t.previous}</button>
+                    <button className="ghost-button" type="button" disabled={activePreviewIndex === 0} onClick={() => selectCue(activePreviewIndex - 1)}>{t.previous}</button>
                     <span>{activePreviewIndex + 1} / {tidy.length}</span>
-                    <button className="ghost-button" type="button" disabled={activePreviewIndex === tidy.length - 1} onClick={() => setPreviewIndex(activePreviewIndex + 1)}>{t.next}</button>
+                    <button className="ghost-button" type="button" disabled={activePreviewIndex === tidy.length - 1} onClick={() => selectCue(activePreviewIndex + 1)}>{t.next}</button>
                   </div>
                   <p className="field-hint preview-hint">{t.previewHint}</p>
                 </details>
@@ -1355,14 +1424,14 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
                     warnings={cueWarnings[cue.id]}
                     active={activePreviewIndex === index}
                     order={order}
-                    timeOffsetMs={timeOffsetSeconds * 1000}
+                    timeOffsetMs={offsetMs}
                     targetLineChars={profile.targetLineChars}
                     sourceLanguage={sourceLanguage}
                     targetLanguage={targetLanguage}
                     placeholder={status === "done" ? t.placeholderEdit : t.placeholder}
                     t={t}
                     onEdit={updateTranslation}
-                    onSelect={setPreviewIndex}
+                    onSelect={selectCue}
                     onNavigate={navigateFrom}
                   />
                 ))}
