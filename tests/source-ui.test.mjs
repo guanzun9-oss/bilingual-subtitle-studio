@@ -64,3 +64,9 @@ test("translations are kept per language pair and saved once", async () => {
   // The active pair is saved as `translations`, not again inside `byTarget`.
   assert.match(source, /filter\(\(\[key\]\) => key !== currentPair\)/);
 });
+
+test("export warnings cannot unlock a running review or analysis", async () => {
+  const source = await readFile(sourceUrl, "utf8");
+  assert.match(source, /if \(status !== "translating" && content !== "source" && overlongCount\)/);
+  assert.match(source, /if \(status !== "translating"\) setStatus\("error"\);\s+setMessage\(errorText\(error, messages, t.exportFailed/);
+});

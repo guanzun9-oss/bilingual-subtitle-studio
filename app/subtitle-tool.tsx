@@ -952,7 +952,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
         timeOffsetMs: timeOffsetSeconds * 1000,
       });
     } catch (error) {
-      setStatus("error");
+      if (status !== "translating") setStatus("error");
       setMessage(errorText(error, messages, t.exportFailed));
       return;
     }
@@ -967,7 +967,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
     const kind = content === "bilingual" ? t.kindBilingual : content === "source" ? t.kindSource : t.kindTranslation;
     setToast(format(t.downloaded, { kind }));
     setTimeout(() => setToast(""), 3_000);
-    if (content !== "source" && overlongCount) {
+    if (status !== "translating" && content !== "source" && overlongCount) {
       setStatus("done");
       setMessage(format(t.exportedOverlong, { count: overlongCount }));
     }
