@@ -11,6 +11,7 @@ import {
   tidyCues,
   wrapSubtitle,
 } from "@/lib/srt-core.mjs";
+import { analysisGroups, estimatePrice, estimateTokens, selectCues } from "@/lib/quality.mjs";
 import LogoMark from "./logo-mark";
 import { DEMO_TRANSLATIONS, SAMPLE_SRT } from "@/lib/demo.mjs";
 import { parseGlossary } from "@/lib/glossary.mjs";
@@ -335,6 +336,22 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
   const [dragging, setDragging] = useState(false);
   const [rememberKey, setRememberKey] = useState(false);
   const [glossaryText, setGlossaryText] = useState("");
+  const q = t.quality;
+  const [style, setStyle] = useState("");
+  const [custom, setCustom] = useState("");
+  const [background, setBackground] = useState("");
+  const [analysis, setAnalysis] = useState<{summary: string; terms: string} | null>(null);
+  const [range, setRange] = useState("");
+  const [rewrite, setRewrite] = useState("");
+  const [instruction, setInstruction] = useState("");
+  type Change = {key: string; before: string; after: string; number: number};
+  const [changes, setChanges] = useState<Change[]>([]);
+  const [undo, setUndo] = useState<Change[][]>([]);
+  const [currency, setCurrency] = useState("CNY");
+  const [prices, setPrices] = useState<Record<string, [string, string]>>({});
+  type Usage = {input: number; output: number; calls: number; reported: number};
+  const [usage, setUsage] = useState<Record<string, Usage>>({});
+  const [operation, setOperation] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [toast, setToast] = useState("");
   const [keyAttention, setKeyAttention] = useState(false);
@@ -554,6 +571,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
 
   /** Change the source language, keeping the translation language different. */
   function chooseSource(code: string) {
+    clearQuality();
     setSourceLanguage(code);
     if (code === targetLanguage) setTargetLanguage(code === defaultTarget ? (code === "en" ? "zh-Hans" : "en") : defaultTarget);
   }
@@ -595,6 +613,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
       setSourceLanguage(source);
       setTargetLanguage(target);
       setDetectedLanguage(persist && !saved && guessed === source ? guessed : "");
+      clearQuality();
       setSourceCues(cues);
       setPreviewIndex(0);
       setAllTranslations(restored);
@@ -648,7 +667,97 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
     setAllTranslations((all) => ({ ...all, [currentPair]: update(all[currentPair] ?? {}) }));
   }
 
-  async function translate(restart = false) {
+  const styleText = style === "custom" ? custom : style;
+  const selection = useMemo(() => selectCues(tidy, range || String(activePreviewIndex + 1)) as Cue[], [range, tidy, activePreviewIndex]);
+  const modelKey = JSON.stringify([provider, model]);
+  const priceKey = modelKey + currency;
+  const rates = prices[priceKey] ?? ["", ""];
+  const estimate = useMemo(() => estimateTokens(tidy.filter(c => !translations[c.id]?.trim()), styleText + background + glossaryText),
+    [tidy, translations, styleText, background, glossaryText]);
+
+  function recordUsage(kind: string, count?: Usage) {
+    if (!count) return;
+    const key = modelKey + kind;
+    setUsage(previous => {
+      const old = previous[key] ?? {input: 0, output: 0, calls: 0, reported: 0};
+      return {...previous, [key]: {
+        input: old.input + count.input, output: old.output + count.output,
+        calls: old.calls + count.calls, reported: old.reported + count.reported,
+      }};
+    });
+  }
+
+  function cost(count: Pick<Usage, "input" | "output"> & Partial<Usage>) {
+    const amount = estimatePrice(count, rates);
+    if (count.reported === 0) return <bdi>—</bdi>;
+    return <bdi>{count.input} / {count.output} tokens
+      {amount !== null && (count.reported === undefined || count.reported > 0) && " ≈ " + currency + " " + amount.toFixed(5)}
+      {count.reported !== count.calls && " (" + count.reported + "/" + count.calls + ")"}</bdi>;
+  }
+
+  function clearQuality() {
+    setAnalysis(null);
+    setBackground("");
+    setRange("");
+    setChanges([]);
+    setUndo([]);
+  }
+
+  const applicable = changes.filter(change => (translationsByKey[change.key] || "") === change.before && tidy[change.number - 1]?.key === change.key);
+  function applyChanges(batch: Change[], reverse = false) {
+    setTargetTranslations(current => {
+      const next = {...current};
+      for (const change of batch) {
+        const {key, after, before} = change;
+        if ((next[key] || "") === (reverse ? after : before)) next[key] = reverse ? before : after;
+      }
+      return next;
+    });
+    setUndo(history => reverse ? history.slice(0, -1) : [...history, batch]);
+    if (!reverse) setChanges(current => current.filter(change => !batch.includes(change)));
+  }
+
+  async function analyzeFile() {
+    if (!apiKey.trim()) {
+      setStatus("ready");
+      setMessage(format(t.needKey, { provider: providerConfig.label }));
+      keyInputRef.current?.focus();
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setStatus("translating");
+    setAnalysis(null);
+    setMessage("");
+    const groups = analysisGroups(sourceCues);
+    let summary = "";
+    const terms: string[] = [];
+    try {
+      for (const [i, items] of groups.entries()) {
+        setOperation(q.analyze + " " + (i + 1) + "/" + groups.length);
+        const response = await fetch("/api/translate", {
+          method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
+          body: JSON.stringify({apiKey, provider, model, sourceLanguage, targetLanguage, locale,
+            items, includeUsage: true, analyze: true, background: summary}),
+        });
+        const data = await response.json();
+        recordUsage("analysis", data.usage);
+        if (!response.ok) throw new Error(data.error || t.translateFailed);
+        summary = data.translations.summary.slice(0, 1500);
+        terms.push(data.translations.terms);
+      }
+      setAnalysis({summary, terms: parseGlossary(terms.join("\n")).map(([a,b]: string[]) => a + " = " + b).join("\n")});
+      setStatus("ready");
+    } catch (error) {
+      setStatus("ready");
+      setMessage(controller.signal.aborted ? t.stopped : error instanceof Error ? error.message : t.translateFailed);
+    } finally {
+      abortRef.current = null;
+      setOperation("");
+    }
+  }
+
+  async function translate(restart = false, task: "translate" | "review" | "redo" = "translate") {
     if (!sourceCues.length) {
       setStatus("error");
       setMessage(t.importFirst);
@@ -665,7 +774,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
       return;
     }
     if (!apiKey.trim()) {
-      setStatus("error");
+      setStatus(task === "translate" ? "error" : "ready");
       setMessage(format(t.needKey, { provider: providerConfig.label }));
       keyInputRef.current?.focus();
       keyInputRef.current?.scrollIntoView({ block: "center" });
@@ -684,13 +793,20 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
           Object.entries(translations).filter(([, text]) => text.trim()),
         );
     if (restart) setTargetTranslations(() => ({}));
+    const suggest = task !== "translate";
+    if (suggest || restart) setChanges([]);
+    if (restart) setUndo([]);
     const pending = tidy.filter((cue) => !nextTranslations[cue.id]?.trim());
+    const work = task === "redo" ? selection : task === "review" ? tidy.filter(cue => translations[cue.id]?.trim()) : pending;
+    const results: Translations = {};
+    const label = task === "review" ? q.review : q.redo;
+    if (suggest) setOperation(label + " 0/" + work.length);
     // Languages can change while a run is going; results belong to the pair it started with.
     const runTarget = targetLanguage;
     const runPair = currentPair;
 
     try {
-      if (!pending.length) {
+      if (!work.length) {
         setStatus("done");
         setMessage(t.allDone);
         return;
@@ -698,7 +814,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
 
       const glossary = parseGlossary(glossaryText);
       await translateInBatches(
-        pending,
+        work,
         async (group: Cue[], signal: AbortSignal) => {
           const response = await fetch("/api/translate", {
             method: "POST",
@@ -711,7 +827,12 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
               sourceLanguage,
               targetLanguage: runTarget,
               locale,
+              includeUsage: true,
               glossary,
+              background: background || undefined,
+              style: [styleText, task === "redo" && (rewrite === "custom" ? instruction : rewrite)].filter(Boolean).join(". ") || undefined,
+              review: task === "review",
+              drafts: task === "review" ? Object.fromEntries(group.map(cue => [cue.id, translations[cue.id]])) : undefined,
               items: group.map((cue) => ({
                 id: cue.id,
                 text: cue.text.replace(/\n/g, " "),
@@ -724,6 +845,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
           let data = null;
           try {
             data = await response.json();
+            recordUsage(task === "review" ? "review" : "translate", data?.usage);
           } catch {
             // The queue treats an unreadable body as a failed batch.
           }
@@ -733,6 +855,11 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
           signal: controller.signal,
           messages: messages.queue,
           onProgress: (received: Translations) => {
+            if (suggest) {
+              Object.assign(results, received);
+              setOperation(label + " " + Object.keys(results).length + "/" + work.length);
+              return;
+            }
             Object.assign(nextTranslations, received);
             setAllTranslations((all) => {
               const next = { ...(all[runPair] ?? {}) };
@@ -743,6 +870,11 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
         },
       );
 
+      if (suggest) {
+        setStatus("ready");
+        if (!work.some(c => results[c.id] && results[c.id] !== translations[c.id])) setMessage(q.noChanges);
+        return;
+      }
       const finalOverlongCount = tidy.filter(
         (cue) =>
           nextTranslations[cue.id]?.trim() &&
@@ -763,12 +895,20 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
         setStatus("ready");
         setMessage(t.stopped);
       } else {
-        setStatus("error");
-        const finished = Object.keys(nextTranslations).length;
+        setStatus(suggest ? "ready" : "error");
+        const finished = Object.keys(suggest ? results : nextTranslations).length;
         const detail = error instanceof Error ? error.message : t.translateFailed;
-        setMessage(format(t.failedKept, { detail, count: finished }));
+        setMessage(suggest ? detail : format(t.failedKept, { detail, count: finished }));
       }
     } finally {
+      if (suggest) {
+        setChanges(tidy.flatMap((cue, index) => {
+          const before = translations[cue.id] || "";
+          const after = results[cue.id];
+          return after && after !== before ? [{key: cue.key, number:index+1, before, after}] : [];
+        }));
+        setOperation("");
+      }
       abortRef.current = null;
     }
   }
@@ -812,7 +952,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
         timeOffsetMs: timeOffsetSeconds * 1000,
       });
     } catch (error) {
-      setStatus("error");
+      if (status !== "translating") setStatus("error");
       setMessage(errorText(error, messages, t.exportFailed));
       return;
     }
@@ -827,7 +967,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
     const kind = content === "bilingual" ? t.kindBilingual : content === "source" ? t.kindSource : t.kindTranslation;
     setToast(format(t.downloaded, { kind }));
     setTimeout(() => setToast(""), 3_000);
-    if (content !== "source" && overlongCount) {
+    if (status !== "translating" && content !== "source" && overlongCount) {
       setStatus("done");
       setMessage(format(t.exportedOverlong, { count: overlongCount }));
     }
@@ -855,7 +995,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
           <div><dt>{t.statDuration}</dt><dd>{sourceCues.length ? formatDuration(subtitleDuration(sourceCues)) : "—"}</dd></div>
           <div className="telemetry-progress"><dt>{t.statDone}</dt><dd>{sourceCues.length ? `${progress}%` : "—"}</dd></div>
         </dl>
-        <span className={`signal-status ${progressStatus}`}><i aria-hidden="true" />{sourceCues.length ? progressLabel : t.waiting}</span>
+        <span className={`signal-status ${progressStatus}`}><i aria-hidden="true" />{operation || (sourceCues.length ? progressLabel : t.waiting)}</span>
       </header>
 
       <div className="lab-grid">
@@ -926,7 +1066,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
                   <span className="pair-arrow" aria-hidden="true">→</span>
                   <label className="field" htmlFor="target-language">
                     <span className="field-label">{t.targetLanguage}</span>
-                    <select id="target-language" value={targetLanguage} onChange={(event) => { setTargetLanguage(event.target.value); settingsChanged(); }}>
+                    <select id="target-language" value={targetLanguage} onChange={(event) => { clearQuality(); setTargetLanguage(event.target.value); settingsChanged(); }}>
                       {languageOptions}
                     </select>
                   </label>
@@ -1033,6 +1173,91 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
                   <textarea id="glossary" rows={3} spellCheck="false" value={glossaryText} placeholder={t.glossaryPlaceholder} onChange={(event) => setGlossaryText(event.target.value)} />
                 </label>
                 <span className="field-hint">{t.glossaryHint}</span>
+                <label className="field">
+                  <span className="field-label">{q.style}</span>
+                  <select value={style} onChange={e => setStyle(e.target.value)}>
+                    <option value="">{q.auto}</option>
+                    <option value="Cinematic dialogue, natural and character-specific">{q.film}</option>
+                    <option value="Precise documentary narration">{q.documentary}</option>
+                    <option value="Conversational YouTube video, preserve jokes">{'YouTube'}</option>
+                    <option value="Academic lecture, precise technical terminology">{q.academic}</option>
+                    <option value="custom">{q.custom}</option>
+                  </select>
+                </label>
+                {style === "custom" && <textarea aria-label={q.custom} placeholder={q.custom} value={custom} maxLength={350} onChange={e => setCustom(e.target.value)} />}
+                <details className="quality">
+                  <summary>{q.analyze}</summary>
+                  <div>
+                    <span className="field-hint">{q.paid}</span>
+                    <button className="outline-button" type="button" disabled={!sourceCues.length || sameLanguage} onClick={analyzeFile}>{q.analyze}</button>
+                    {analysis ? <>
+                      <label>{q.background}<textarea rows={5} maxLength={1500} value={analysis.summary} onChange={e => setAnalysis({...analysis, summary:e.target.value})} /></label>
+                      <label>{t.glossary}<textarea rows={5} value={analysis.terms} onChange={e => setAnalysis({...analysis, terms:e.target.value})} /></label>
+                      <button className="outline-button" type="button" onClick={() => {
+                        setBackground(analysis.summary);
+                        setGlossaryText(previous => {
+                          const entries = parseGlossary(previous);
+                          const combined = parseGlossary(previous + "\n" + analysis.terms);
+                          const added = combined.slice(entries.length).map(([a,b]: string[]) => a + " = " + b);
+                          return [previous, ...added].filter(Boolean).join("\n");
+                        });
+                        setAnalysis(null);
+                      }}>{q.accept}</button>
+                      <button className="ghost-button" type="button" onClick={() => setAnalysis(null)}>{q.undo}</button>
+                    </> : <label>{q.background}<textarea rows={3} value={background} maxLength={1500} onChange={e => setBackground(e.target.value)} /></label>}
+                  </div>
+                </details>
+                <details className="quality">
+                  <summary>{q.review} · {q.redo}</summary>
+                  <div>
+                    <span className="field-hint">{q.paid}</span>
+                    <button type="button" className="outline-button" disabled={!translatedCount || sameLanguage} onClick={() => translate(false, "review")}>{q.review}</button>
+                    <label>{q.range}<input dir="ltr" value={range} placeholder={String(activePreviewIndex + 1)} onChange={e => setRange(e.target.value)} /></label>
+                    <select aria-label={q.redo} value={rewrite} onChange={e => setRewrite(e.target.value)}>
+                      <option value="">{q.auto}</option>
+                      <option value="More conversational">{q.casual}</option>
+                      <option value="More concise">{q.shorter}</option>
+                      <option value="More literal">{q.literal}</option>
+                      <option value="custom">{q.custom}</option>
+                    </select>
+                    {rewrite === "custom" && <textarea aria-label={q.custom} placeholder={q.custom} maxLength={350} value={instruction} onChange={e => setInstruction(e.target.value)} />}
+                    <button type="button" className="outline-button" disabled={!selection.length || sameLanguage} onClick={() => translate(false, "redo")}>{q.redo} ({selection.length})</button>
+                    {!!undo.length && <button type="button" className="ghost-button" onClick={() => applyChanges(undo[undo.length-1], true)}>{q.undo}</button>}
+                    {!!applicable.length && <>
+                      <button type="button" className="primary-button" onClick={() => applyChanges(applicable)}>{q.acceptAll} ({applicable.length})</button>
+                      <div className="suggestions">
+                        {applicable.map(change => <article key={change.key}>
+                          <strong>#{change.number} {tidy[change.number-1].text}</strong>
+                          <del dir="auto">{change.before}</del>
+                          <p dir="auto">{change.after}</p>
+                          <button type="button" className="outline-button" onClick={() => applyChanges([change])}>{q.accept}</button>
+                        </article>)}
+                      </div>
+                    </>}
+                  </div>
+                </details>
+                <details className="quality">
+                  <summary>{q.estimate} · {cost(estimate)}</summary>
+                  <div>
+                    <span>{q.rate} · {model}</span>
+                    <select value={currency} aria-label={q.rate} onChange={e => setCurrency(e.target.value)}>
+                      <option>CNY</option><option>USD</option>
+                    </select>
+                    <div className="rates">
+                      {rates.map((value, i) => <label key={i}>{i ? "↗ OUT" : "↙ IN"}
+                        <input type="number" min="0" step="any" placeholder="—" value={value} onChange={e => {
+                          const next: [string,string] = [...rates];
+                          next[i] = e.target.value;
+                          setPrices({...prices, [priceKey]: next});
+                        }} />
+                      </label>)}
+                    </div>
+                    <strong>{q.usage}</strong>
+                    {Object.entries({translate:q.translateCost, review:q.review, analysis:q.analyze}).map(([key, label]) =>
+                      <div key={key}>{label}<br/>{usage[modelKey+key] ? cost(usage[modelKey+key]) : "—"}</div>)}
+                  </div>
+                </details>
+
               </fieldset>
             </section>
 
@@ -1051,7 +1276,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
             <div className="dock-readout">
               <strong className="dock-figure">{sourceCues.length ? progress : 0}<small>%</small></strong>
               <div>
-                <span className="dock-label">{sourceCues.length ? progressLabel : t.waiting}</span>
+                <span className="dock-label">{operation || (sourceCues.length ? progressLabel : t.waiting)}</span>
                 <span className="dock-count">{format(t.doneCount, { done: translatedCount, total: tidy.length })}</span>
               </div>
             </div>

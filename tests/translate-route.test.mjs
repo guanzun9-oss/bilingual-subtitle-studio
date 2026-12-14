@@ -166,3 +166,32 @@ test("rejects a malformed glossary without contacting the provider", async () =>
     assert.match(body.error, /译名表/);
   }
 });
+
+test("review carries style, context and draft, accounting for repair calls", async () => {
+  let n = 0;
+  mockUpstream(async request => {
+    const {messages} = await request.json();
+    const input = JSON.parse(messages[1].content);
+    assert.match(messages[0].content, /Proofread/);
+    assert.equal(input.style, "film");
+    assert.equal(input.background, "siblings");
+    assert.equal(input.s[0].draft, ["甲", "乙"][n++]);
+    return Response.json({
+      usage: {prompt_tokens: 100, completion_tokens: 20},
+      choices: [{message: {content: '{"translations":{"s0":"好"}}'}}],
+    });
+  });
+  const {body} = await translate({items: [{id:"a",text:"Yes"}, {id:"b",text:"Sure"}],
+    includeUsage:true, style:"film", background:"siblings", drafts:{a:"甲", b:"乙"}, review:true});
+  assert.deepEqual(body.usage, {input:200,output:40,calls:2,reported:2});
+  assert.deepEqual(body.translations, {a:"好",b:"好"});
+});
+
+test("analysis returns only summary and terms and limits context", async () => {
+  const items = [{id:"a",text:"Hi Jane"}];
+  const handler = mockUpstream(async () => completion({translations:{summary:"问候",terms:"Jane = 简",extra:"ignored"}}));
+  const {body} = await translate({analyze:true, items});
+  assert.deepEqual(body.translations, {summary:"问候",terms:"Jane = 简"});
+  assert.equal((await translate({items, background:"x".repeat(1501)})).status,400);
+  assert.equal(handler.mock.callCount(),1);
+});
