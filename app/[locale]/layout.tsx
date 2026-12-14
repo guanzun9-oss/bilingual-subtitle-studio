@@ -24,6 +24,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: t.meta.title,
     description: t.meta.description,
+    manifest: "/manifest.webmanifest",
     icons: { icon: "/favicon.svg" },
     alternates: {
       canonical: `${origin}/${locale}`,

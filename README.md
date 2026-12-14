@@ -14,6 +14,10 @@ bilingual SRT subtitles in 24 languages, using your own key for DeepSeek,
 OpenAI, Claude, Gemini, OpenRouter and more. The interface is available in
 11 languages at [cuewise.dpdns.org](https://cuewise.dpdns.org).
 
+## 工作台预览版
+
+详见[工作台使用说明](docs/studio.md)与[桌面预览版](desktop/README.md)。本分支包含仍未发布的功能，正式站点的能力以线上版本为准。
+
 ## 立即使用
 
 **[打开在线工具](https://cuewise.dpdns.org)**（海外备用地址：[workers.dev](https://bilingual-subtitle-studio.guanzun9-tools.workers.dev)）

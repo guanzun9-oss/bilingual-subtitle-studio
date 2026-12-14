@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS grants (
+  day TEXT NOT NULL, client TEXT NOT NULL, calls INTEGER NOT NULL,
+  PRIMARY KEY(day,client)
+);

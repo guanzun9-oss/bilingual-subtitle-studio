@@ -195,3 +195,19 @@ test("analysis returns only summary and terms and limits context", async () => {
   assert.equal((await translate({items, background:"x".repeat(1501)})).status,400);
   assert.equal(handler.mock.callCount(),1);
 });
+
+test("sponsored requests disable both layers of upstream retries", async () => {
+  const calls = mockUpstream(async () => completion("broken"));
+  const {status} = await translate({singlePass:true,items:[{id:"a",text:"Hi"}]});
+  assert.equal(status,502);
+  assert.equal(calls.mock.callCount(),1);
+});
+
+test("the site provides no sponsored credit without explicit configuration", async () => {
+  const upstream=mockUpstream(()=>assert.fail("no sponsor"));
+  const info=await fetchWorker(new Request("http://localhost/api/sponsor"));
+  assert.equal((await info.json()).enabled,false);
+  const res=await fetchWorker(new Request("http://localhost/api/sponsored",{method:"POST",body:"{}"}));
+  assert.equal(res.status,403);
+  assert.equal(upstream.mock.callCount(),0);
+});
