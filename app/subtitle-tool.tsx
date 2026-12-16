@@ -431,6 +431,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
         name: sourceName,
         sourceText: sourceTextRef.current,
         translations: translationsByKey,
+        structure,
         target: targetLanguage,
         sourceLanguage,
         // The current pair is already in `translations`; storing it twice
@@ -440,7 +441,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
       });
     }, 500);
     return () => clearTimeout(timer);
-  }, [sessionId, sourceName, translationsByKey, targetLanguage, sourceLanguage, allTranslations, currentPair, glossaryText]);
+  }, [sessionId, sourceName, translationsByKey, targetLanguage, sourceLanguage, allTranslations, currentPair, glossaryText, structure]);
 
   useEffect(() => {
     // Restoring browser-only state has to wait until after hydration.
@@ -698,7 +699,7 @@ export default function SubtitleTool({ t: messages, locale, defaultTarget }: Sub
       setDetectedLanguage(persist && !saved && guessed === source ? guessed : "");
       clearQuality();
       setFileNumber(n => n + 1);
-      setStructure({});
+      setStructure(saved?.structure ?? {});
       setFuture({});
       setTimings({});
       setTimeOffsetSeconds(0);

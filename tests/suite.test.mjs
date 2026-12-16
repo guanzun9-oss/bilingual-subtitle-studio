@@ -105,6 +105,11 @@ test("sponsored translation fails closed and enforces site and per-client daily 
     return Response.json({error:"fixed"},{status:401});
   });
   assert.ok(!(await result.text()).includes("fixed"));
+  const partial = await sponsored(call(), env, () => Response.json({
+    translations: {a: "你好"}, usage: {input: 25}, error: "fixed", debug: "secret",
+  }, {status: 502}));
+  assert.equal(partial.status, 502);
+  assert.deepEqual(await partial.json(), {translations: {a: "你好"}, usage: {input: 25}});
 });
 test("review highlights mismatched required terms",()=>{
   assert.deepEqual(issues(cues,translations,[["there","那里"]]),[[0,"mismatch"]]);

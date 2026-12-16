@@ -30,8 +30,10 @@ export async function sponsored(request, env, forward) {
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({...input,provider:"deepseek",model:"deepseek-v4-flash",apiKey:env.SITE_KEY,singlePass:true}),
     }));
-    if (!upstream.ok) return response(403,"Cuewise · "+upstream.status);
+    // In a single pass our internal route can return a partial batch as 502.
+    // Keep its completed work and metering, never its upstream error text.
+    if (!upstream.ok && upstream.status !== 502) return response(403,"Cuewise · "+upstream.status);
     const {translations,usage}=await upstream.json();
-    return Response.json({translations,usage},{headers:{"Cache-Control":"no-store"}});
+    return Response.json({translations,usage},{status:upstream.status,headers:{"Cache-Control":"no-store"}});
   } catch {return response(403,"Cuewise · OFF");}
 }
