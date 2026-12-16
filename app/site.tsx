@@ -51,7 +51,11 @@ export function Hero({ t, target }: { t: Messages; target: string }) {
         <a className="primary-button" href="#studio">{t.hero.start}</a>
         <a className="text-link" href="#demo">{t.hero.demo}</a>
       </div>
-      <p className="hero-meta">{t.hero.meta}</p>
+      <nav className="quick-start" aria-label={t.tool.settings}>
+        {(["edit","batch","styles","projects","local"] as const).map((key,index)=>
+          <a href={"#studio-"+key} key={key}><span>0{index+1}</span>{t.tool.suite[key]}</a>)}
+      </nav>
+      <p className="hero-meta">SRT · WebVTT · ASS · TXT &nbsp; / &nbsp; {t.hero.meta}</p>
 
       <figure className="before-after" aria-label={t.hero.compare}>
         <div className="srt-pane" dir="ltr">

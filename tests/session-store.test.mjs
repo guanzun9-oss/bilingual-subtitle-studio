@@ -165,3 +165,20 @@ test("each provider remembers its own key, and DeepSeek keeps the original stora
   assert.equal(loadApiKey(storage, "openai"), "");
   assert.equal(loadApiKey(storage), "sk-deepseek");
 });
+
+test("automatic saves retain manually edited cue keys and just the latest layout", () => {
+  const storage = memoryStorage();
+  const scope = fingerprint("layout");
+  const cue = {key:"edit|stamp|0", sourceId:"source-1", id:"edit-stamp-0", text:"Hello", startMs:0, endMs:500};
+  const split = [cue, {...cue, key:"edit|stamp|1", id:"edit-stamp-1", text:"there", startMs:500, endMs:1000}];
+  const record = {id:"x", name:"file.srt", sourceText:"SRT", translations:{[cue.key]:"你好"}};
+  saveSession(storage, {...record, structure:{[scope]:[[cue], split]}});
+  const restored = loadSession(storage, "x");
+  assert.deepEqual(restored.structure, {[scope]:[split]});
+  assert.equal(restored.translations[restored.structure[scope][0][0].key], "你好");
+  saveSession(storage, {...record, structure:{[scope]:[]}});
+  assert.equal(loadSession(storage,"x").structure, undefined);
+  saveSession(storage, {...record, structure:{[scope]:[[{}]]}});
+  assert.equal(loadSession(storage,"x").structure, undefined);
+  assert.deepEqual(loadSession(storage,"x").translations, record.translations);
+});

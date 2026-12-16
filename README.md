@@ -1,6 +1,6 @@
 # Cuewise 字幕匠
 
-![Version](https://img.shields.io/badge/version-0.8.0-2563eb)
+![Version](https://img.shields.io/badge/version-1.0.0-2563eb)
 
 ![Cuewise 字幕匠](./public/og-v2.png)
 
@@ -14,13 +14,17 @@ bilingual SRT subtitles in 24 languages, using your own key for DeepSeek,
 OpenAI, Claude, Gemini, OpenRouter and more. The interface is available in
 11 languages at [cuewise.dpdns.org](https://cuewise.dpdns.org).
 
+## 字幕工作台
+
+详见[工作台使用说明](docs/studio.md)与[桌面预览版](desktop/README.md)。网页支持视频校时、批量编辑与多格式导出。桌面版仍在测试中。
+
 ## 立即使用
 
-**[打开在线工具](https://cuewise.dpdns.org)**（海外备用地址：[workers.dev](https://bilingual-subtitle-studio.guanzun9-tools.workers.dev)）
+**[打开在线工具](https://cuewise.dpdns.org)**
 
-无需安装、无需注册。准备两样东西即可：
+网页编辑、校时和导出无需注册或 API Key。使用云翻译时请准备以下内容。
 
-1. Buzz、Whisper 等导出的 `.srt` 字幕文件（任意支持的语言）
+1. Buzz、Whisper 等导出的 SRT、ASS、SSA、VTT 或 TXT 字幕文件（任意支持的语言）
 2. 任一翻译服务的 API Key：[DeepSeek](https://platform.deepseek.com/api_keys)、
    [OpenAI](https://platform.openai.com/api-keys)、[Anthropic Claude](https://platform.claude.com/settings/keys)、
    [Google Gemini](https://aistudio.google.com/apikey)、[OpenRouter](https://openrouter.ai/keys)、
@@ -77,6 +81,15 @@ Cuewise 在每个原字幕条目内整理断句，用原条目文本作为翻译
 
 断句依据、平台资料及适配边界见 [字幕规则与来源](./docs/subtitle-rules.md)。
 
+## 本地视频与校时
+
+1. 导入 SRT 或打开演示，在字幕轨道下展开「视频与校时」。选择浏览器能播放的本地视频，视频文件不会上传。能否播放取决于设备、容器和音视频编码。
+2. 点击字幕编号或轨道定位到对应画面。播放时字幕随时间切换，空档自动隐藏。勾选「循环当前条」反复试听。
+3. 暂停后，用「使用播放位置」填入起止时间，或以秒为单位输入数值、按 100 毫秒微调。点击「应用校时」后可撤销。没有视频也可以手动校时。
+4. 如果整段都不同步，在高级设置中调整整体偏移。校时面板显示的是包含偏移的最终时间。原文、译文和双语 SRT 均使用该时间。
+
+视频仅在本机读取。重新加载或切换文件前请保存项目或导出带时间码的字幕。重新打开项目后请再次选择本地视频。改变分句边界时会切换到独立的校时记录。重置只清除当前分句方式下的逐条调整，整体偏移单独设置。
+
 ## 翻译质量工具
 
 在翻译设置中选择风格。按需点击「提取术语与摘要」，会把本文件全部原字幕分段发给所选服务，逐段更新摘要。先检查结果，再点「采用」。已有术语优先，最多使用 100 条。已采用的摘要会随之后的翻译和校对请求发送。摘要、建议、撤销记录和统计仅保留在当前页面。
@@ -87,7 +100,7 @@ Cuewise 在每个原字幕条目内整理断句，用原条目文本作为翻译
 
 ## 当前版本
 
-当前版本 `v0.8.0` 支持选择翻译风格、提取术语与摘要、校对译文、按编号重译和估算费用。界面支持 11 种语言，原字幕与译文支持 24 种语言。
+当前版本 `v1.0.0` 支持视频同步校时、双语对照编辑、AI 翻译与校对、批量翻译、翻译记忆、多格式导出、项目快照和离线编辑。界面支持 11 种语言，原字幕与译文支持 24 种语言。
 完整记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## 质量与限制

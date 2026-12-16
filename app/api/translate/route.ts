@@ -41,9 +41,10 @@ type ProviderConfig = {
   jsonMode?: boolean;
 };
 
-type Usage = { input: number; output: number; reported: number; calls: number };
+type Usage = { billedUSD?: number; priced?: number; input: number; output: number; reported: number; calls: number };
 type Job = {
   usage: Usage;
+  singlePass?: boolean;
   style?: string;
   background?: string;
   analyze?: boolean;
@@ -210,10 +211,14 @@ async function callOpenAiCompatible(job: Job) {
   }
 
   const data = (await response.json()) as {
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
+    usage?: { cost?: number; prompt_tokens?: number; completion_tokens?: number };
     choices?: Array<{ message?: { content?: string } }>;
   };
   countUsage(job.usage, data.usage?.prompt_tokens, data.usage?.completion_tokens);
+  if (job.provider === "openrouter" && typeof data.usage?.cost === "number" && data.usage.cost >= 0) {
+    job.usage.billedUSD = (job.usage.billedUSD ?? 0) + data.usage.cost;
+    job.usage.priced = (job.usage.priced ?? 0) + 1;
+  }
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error("missing content");
   return content;
@@ -356,7 +361,7 @@ async function requestTranslations(
   };
   const label = base.config.label;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < (base.singlePass ? 1 : 3); attempt += 1) {
     try {
       const content = base.config.kind === "anthropic"
         ? await callAnthropic(job)
@@ -393,7 +398,7 @@ async function requestTranslations(
             : new ApiError(format(base.text.connection, { provider: label }), 502);
     }
 
-    if (attempt < 2) await delay(700 * 2 ** attempt);
+    if (!base.singlePass && attempt < 2) await delay(700 * 2 ** attempt);
   }
 
   throw lastError || new ApiError(format(base.text.failed, { provider: label }), 502);
@@ -410,6 +415,7 @@ export async function POST(request: Request) {
     items?: TranslationItem[];
     glossary?: unknown;
     includeUsage?: boolean;
+    singlePass?: boolean;
     style?: string;
     background?: string;
     drafts?: Record<string, string>;
@@ -509,12 +515,12 @@ export async function POST(request: Request) {
   const usage = { input: 0, output: 0, reported: 0, calls: 0 };
   const report = body.includeUsage === true ? usage : undefined;
   const base = { provider, config, apiKey, model, text, sourceLanguage, targetLanguage,
-    style, background, drafts, analyze, review, usage };
+    style, background, drafts, analyze, review, usage, singlePass: body.singlePass };
 
   try {
     // If a response omits one or two IDs, retry only those IDs in a smaller
     // repair request instead of failing the whole batch.
-    for (let round = 0; round < 3 && remaining.length; round += 1) {
+    for (let round = 0; round < (body.singlePass ? 1 : 3) && remaining.length; round += 1) {
       const translated = await requestTranslations(base, remaining, glossary);
       Object.assign(translations, translated);
       if (analyze) { remaining = []; break; }

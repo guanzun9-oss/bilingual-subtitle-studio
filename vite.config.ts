@@ -12,6 +12,10 @@ const routes = customDomainRoutes(process.env.CUSTOM_DOMAINS);
 const localBindingConfig = {
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
+  ...(process.env.CUEWISE_QUOTA_DB ? {
+    d1_databases: [{binding:"QUOTA", database_name:"cuewise-quota",database_id:process.env.CUEWISE_QUOTA_DB}],
+    vars: {SITE_DAILY:process.env.SITE_DAILY || "0", CLIENT_DAILY:process.env.CLIENT_DAILY || "0"},
+  } : {}),
   ...(routes.length > 0 ? { routes } : {}),
 };
 
